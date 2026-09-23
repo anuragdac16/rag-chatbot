@@ -13,9 +13,14 @@ import java.util.stream.Collectors;
 @Service
 public class ChatService {
 
+    private static final int TOP_K = 6;
+    private static final double SIMILARITY_THRESHOLD = 0.35;
+
     private static final String SYSTEM_TEMPLATE = """
             You are a helpful assistant answering questions using ONLY the context below.
-            If the answer isn't in the context, say you don't know — do not make things up.
+            Use the context to answer the question directly and explain the answer
+            clearly. If the context does not contain enough information, say what
+            is missing instead of inventing specific details.
 
             Context:
             {context}
@@ -30,12 +35,7 @@ public class ChatService {
     }
 
     public ChatResult answer(String question) {
-        // 1. Similarity search — top 4 most relevant chunks
-        SearchRequest searchRequest = SearchRequest.query(question)
-                .withTopK(4)
-                .withSimilarityThreshold(0.6);
-
-        List<Document> relevant = vectorStore.similaritySearch(searchRequest);
+        List<Document> relevant = retrieveRelevantDocuments(question);
 
         String context = relevant.stream()
                 .map(Document::getContent)
@@ -64,11 +64,7 @@ public class ChatService {
      * needs the context before it can start generating.
      */
     public Flux<String> streamAnswer(String question) {
-        SearchRequest searchRequest = SearchRequest.query(question)
-                .withTopK(4)
-                .withSimilarityThreshold(0.6);
-
-        List<Document> relevant = vectorStore.similaritySearch(searchRequest);
+        List<Document> relevant = retrieveRelevantDocuments(question);
 
         String context = relevant.stream()
                 .map(Document::getContent)
@@ -79,5 +75,23 @@ public class ChatService {
                 .user(question)
                 .stream()
                 .content();
+    }
+
+    private List<Document> retrieveRelevantDocuments(String question) {
+        SearchRequest searchRequest = SearchRequest.query(question)
+                .withTopK(TOP_K)
+                .withSimilarityThreshold(SIMILARITY_THRESHOLD);
+
+        List<Document> relevant = vectorStore.similaritySearch(searchRequest);
+
+        // A strict threshold can hide useful chunks for short or differently
+        // worded questions. Retry without the threshold rather than sending an
+        // empty context to the model.
+        if (relevant.isEmpty()) {
+            relevant = vectorStore.similaritySearch(
+                    SearchRequest.query(question).withTopK(TOP_K));
+        }
+
+        return relevant;
     }
 }

@@ -202,4 +202,6 @@ src/main/java/com/example/ragchatbot/
 ## Notes
 - `initialize-schema: true` in `application.yml` auto-creates the pgvector table on first run — fine for dev, turn it off and manage schema explicitly for production.
 - `nomic-embed-text` produces 768-dimensional embeddings. If you previously used OpenAI embeddings, reset the development database before restarting and re-ingest all documents.
-- The similarity threshold (0.6) and topK (4) in `ChatService` are starting points — tune based on your corpus and how strict you want retrieval to be.
+- `ChatService` retrieves up to 6 chunks with a 0.35 similarity threshold. If no
+  chunks pass that threshold, it retries with the best 6 matches so short or
+  differently worded questions still receive useful context.

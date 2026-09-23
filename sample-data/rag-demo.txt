@@ -1,0 +1,31 @@
+RAG Chatbot Demo Document
+
+Product name: Atlas Notes
+Owner: Platform Engineering
+
+Deployment process
+
+Atlas Notes uses a three-stage deployment pipeline:
+
+1. A developer opens a pull request and the continuous integration job runs
+   unit tests, static analysis, and a build.
+2. After the pull request is approved, the main branch is deployed
+   automatically to the staging environment.
+3. A release manager verifies the staging smoke tests and approves production.
+   Production deployment uses a rolling update so that healthy instances keep
+   serving traffic while the new version starts.
+
+Rollback process
+
+If the production health checks fail, the release manager rolls back to the
+previous application version. The rollback decision should be made within
+fifteen minutes of detecting the failure. Database migrations must be backward
+compatible because the previous application version may run briefly during a
+rollback.
+
+Support contacts
+
+The Platform Engineering team owns the deployment pipeline. The on-call
+engineer is the first contact for production incidents. Questions about
+application functionality should be directed to the Atlas Notes product team.
+

@@ -9,48 +9,72 @@ and get answers grounded in your own content.
 - Ollama for local chat generation and `nomic-embed-text` embeddings
 - Postgres + pgvector for the vector store
 
-## Start the server
+## Run locally
 
-The application needs three things running locally: Docker (Postgres/pgvector),
-Ollama (the chat and embedding models), and the Spring Boot application.
+The application uses Docker for PostgreSQL/pgvector, Ollama for the chat and
+embedding models, and Maven to run the Spring Boot application.
 
-### Prerequisites (one-time setup)
+### Prerequisites
 
-Install the following before starting the project:
+Install these tools once:
 
 - Java 17
 - Docker Desktop with Docker Compose
-- Maven (`brew install maven` on macOS)
-- Ollama (`brew install ollama` on macOS)
+- Maven
+- Ollama
 
-On macOS, the installation commands are:
+On macOS, install them with Homebrew:
 
 ```bash
 brew install openjdk@17 maven ollama
 ```
 
-From the project root, download the models once:
+Start Docker Desktop before running the commands below. Verify the tools:
+
+```bash
+java -version
+mvn -version
+docker --version
+docker compose version
+ollama --version
+```
+
+### One-time Ollama setup
+
+Download the models required by the application:
 
 ```bash
 ollama pull llama3.2
 ollama pull nomic-embed-text
 ```
 
-### Start locally
+### Start the application
 
-Use three terminal windows, leaving the first two running while you use the
-application.
+First, open a terminal and move to the project root. Run this command before
+any project command so Docker Compose can find `docker-compose.yml`:
+
+```bash
+cd /Users/anuraggupta/Documents/ragchatbot
+```
+
+Use three terminal windows and leave the required processes running.
 
 **Terminal 1 - start Postgres with pgvector:**
 
 ```bash
-cd /path/to/rag-chatbot
+cd /Users/anuraggupta/Documents/ragchatbot
 docker compose up -d
 docker compose ps
 ```
 
 The `postgres` service should show as running and is available at
-`localhost:5432`.
+`localhost:5432`. If the terminal says `no configuration file provided`, run
+`cd /Users/anuraggupta/Documents/ragchatbot` first. Alternatively, specify the
+file explicitly:
+
+```bash
+docker compose -f /Users/anuraggupta/Documents/ragchatbot/docker-compose.yml up -d
+```
 
 **Terminal 2 - start Ollama:**
 
@@ -58,14 +82,13 @@ The `postgres` service should show as running and is available at
 ollama serve
 ```
 
-If Ollama is already running (for example, through the Ollama desktop app),
-leave this terminal step out. The application expects Ollama at
-`http://localhost:11434`.
+If Ollama is already running through the Ollama desktop app, skip this step.
+The application expects Ollama at `http://localhost:11434`.
 
 **Terminal 3 - start the Spring Boot server:**
 
 ```bash
-cd /path/to/rag-chatbot
+cd /Users/anuraggupta/Documents/ragchatbot
 mvn spring-boot:run
 ```
 
@@ -73,12 +96,12 @@ The API is ready when the logs show that Spring Boot has started. It listens on
 `http://localhost:8080`. The first startup creates the pgvector schema
 automatically.
 
-### Verify the setup
+### Verify the application
 
-In a fourth terminal, ingest a sample document and ask a question:
+In a fourth terminal, run these commands from the project root:
 
 ```bash
-cd /path/to/rag-chatbot
+cd /Users/anuraggupta/Documents/ragchatbot
 curl -F "file=@sample-data/rag-demo.txt" http://localhost:8080/api/ingest
 
 curl -X POST http://localhost:8080/api/chat \
@@ -86,17 +109,17 @@ curl -X POST http://localhost:8080/api/chat \
   -d '{"question":"What does the deployment process look like?"}'
 ```
 
-The ingest request should report the number of indexed chunks, and the chat
-request should return an answer with source chunks.
+The ingest request should report the number of indexed chunks. The chat request
+should return an answer with source chunks.
 
-### Daily restart
+### Daily startup
 
-After the one-time setup, the usual startup sequence is:
+After the one-time setup, repeat this sequence:
 
 **Terminal 1:**
 
 ```bash
-cd /path/to/rag-chatbot
+cd /Users/anuraggupta/Documents/ragchatbot
 docker compose up -d
 ```
 
@@ -109,18 +132,19 @@ ollama serve
 **Terminal 3:**
 
 ```bash
-cd /path/to/rag-chatbot
+cd /Users/anuraggupta/Documents/ragchatbot
 mvn spring-boot:run
 ```
 
-Run the `ollama pull` commands again only when changing or adding models.
+Run the `ollama pull` commands again only when adding or changing models.
 
-### Stop the server
+### Stop the application
 
 - Stop Spring Boot and `ollama serve` with `Ctrl+C` in their terminals.
 - Stop Postgres when it is no longer needed:
 
   ```bash
+  cd /Users/anuraggupta/Documents/ragchatbot
   docker compose down
   ```
 

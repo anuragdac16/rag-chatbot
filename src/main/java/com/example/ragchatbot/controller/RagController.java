@@ -6,7 +6,9 @@ import com.example.ragchatbot.service.ChatService.ChatResult;
 import com.example.ragchatbot.service.IngestionService;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import reactor.core.publisher.Flux;
@@ -14,6 +16,7 @@ import reactor.core.publisher.Flux;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 
 @RestController
 @RequestMapping("/api")
@@ -65,6 +68,14 @@ public class RagController {
      */
     @PostMapping(value = "/ingest-pdf", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public IngestResponse ingestPdf(@RequestParam("file") MultipartFile file) throws IOException {
+        String filename = file.getOriginalFilename();
+        if (filename == null || !filename.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Only files with a .pdf extension are accepted"
+            );
+        }
+
         Path tempFile = Files.createTempFile("ingest-", "-" + file.getOriginalFilename());
         file.transferTo(tempFile);
 

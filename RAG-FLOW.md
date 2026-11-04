@@ -6,6 +6,11 @@ relevant chunks before asking the language model to generate an answer.
 The application uses Ollama for both embeddings and chat generation,
 PostgreSQL with pgvector for storage, and Spring AI to connect these parts.
 
+The main current demo fixture is `sample-data/sample_rag_knowledge_base.pdf`.
+It covers RAG concepts and includes corporate VPN setup, troubleshooting, and
+account-security guidance. `sample-data/rag-demo.txt` is an additional fixture
+about the Atlas Notes deployment and rollback process.
+
 ## Overall flow
 
 ```text
@@ -177,10 +182,13 @@ The response reports the number of chunks indexed:
 
 ```json
 {
-  "chunksIndexed": 8,
-  "message": "Indexed 8 chunks from rag-demo.txt"
+  "chunksIndexed": 4,
+  "message": "Indexed 4 chunks from rag-demo.txt"
 }
 ```
+
+This is an illustrative response; the actual count depends on the uploaded file
+and chunking.
 
 ## 2. Chat API
 
@@ -196,7 +204,7 @@ Example:
 ```bash
 curl -X POST http://localhost:8080/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"question":"What does the deployment process look like?"}'
+  -d '{"question":"What are the prerequisites for connecting to the corporate VPN?"}'
 ```
 
 ### Step 1: Receive the question
@@ -327,13 +335,16 @@ Example response:
 
 ```json
 {
-  "answer": "The deployment process starts by running PostgreSQL with Docker, starting Ollama, and then launching the Spring Boot application.",
+  "answer": "Use an approved device enrolled in endpoint management, and complete multi-factor authentication (MFA) registration before connecting.",
   "sourceChunks": [
-    "The application needs three things running locally: Docker...",
-    "Terminal 1 - start Postgres with pgvector..."
+    "Employees can access internal company applications from an approved device by connecting to the corporate VPN. Before co..."
   ]
 }
 ```
+
+This is an illustrative response based on the included PDF. The actual answer
+and retrieved source previews can vary with the retrieval results and Ollama
+model output.
 
 The `sourceChunks` values are currently text previews. They are not full
 citations and do not currently include chunk IDs, page numbers, or clickable
@@ -376,9 +387,13 @@ docker compose down -v
 PDFs use the separate endpoint:
 
 ```bash
-curl -F "file=@handbook.pdf" \
+curl -F "file=@sample-data/sample_rag_knowledge_base.pdf" \
   http://localhost:8080/api/ingest-pdf
 ```
+
+The multipart form field must be named `file`. The controller accepts a
+filename ending in `.pdf` (case-insensitive) and returns HTTP 400 for another
+extension. This filename check does not validate the actual PDF contents.
 
 The PDF flow is:
 
@@ -456,7 +471,7 @@ The application also provides:
 ```bash
 curl -N -X POST http://localhost:8080/api/chat/stream \
   -H "Content-Type: application/json" \
-  -d '{"question":"What does the deployment process look like?"}'
+  -d '{"question":"What troubleshooting steps are recommended if the VPN connection fails?"}'
 ```
 
 The flow is the same as `/api/chat`:

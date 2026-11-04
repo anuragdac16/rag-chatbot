@@ -1,207 +1,254 @@
-# RAG Chatbot (Spring Boot + Spring AI + pgvector)
+# RAG Chatbot
 
-A minimal RAG (Retrieval-Augmented Generation) chatbot: upload text docs,
-they get chunked and embedded into Postgres/pgvector, then you ask questions
-and get answers grounded in your own content.
+A Spring Boot API that lets you upload text documents or PDFs, then ask questions answered using information retrieved from those documents. It uses Retrieval-Augmented Generation (RAG): the application searches your indexed content and gives relevant passages to a language model as context.
 
-## Stack
-- Spring Boot 3.3 + Spring AI 1.0.0-M3
-- Ollama for local chat generation and `nomic-embed-text` embeddings
-- Postgres + pgvector for the vector store
+## What the application does
+
+1. Accepts a `.txt` upload at `POST /api/ingest` or a `.pdf` upload at `POST /api/ingest-pdf`.
+2. Extracts text and splits it into overlapping chunks.
+3. Creates an embedding for each chunk and stores the text, vector, and metadata in PostgreSQL with pgvector.
+4. Accepts a question at `POST /api/chat`, retrieves up to six similar chunks, and sends the question and retrieved context to Ollama.
+5. Returns the generated answer and previews of the retrieved source chunks.
+
+The project also provides `POST /api/chat/stream` to stream generated answer text as it arrives.
+
+## Technology
+
+- Java 17, Spring Boot 3.3.4, Spring AI 1.0.0-M3
+- Ollama: `llama3.2` for chat and `nomic-embed-text` for 768-dimensional embeddings
+- PostgreSQL 16 with pgvector and an HNSW vector index
+- Maven and Docker Compose
+
+## Included sample documents
+
+- `sample-data/sample_rag_knowledge_base.pdf` — the main PDF demo fixture. It covers RAG concepts and includes sample company IT guidance for corporate VPN access, troubleshooting, and account security.
+- `sample-data/rag-demo.txt` — an additional text fixture about the Atlas Notes deployment and rollback process.
+
+The sample PDF is suitable for trying questions such as:
+
+- What are the prerequisites for connecting to the corporate VPN?
+- Which VPN profile should an employee select?
+- What should someone do if the VPN connection fails?
+- Can an employee share their password or MFA code with IT support?
+- Does this document explain how to install the VPN client?
+
+Answers depend on the document chunks retrieved and the local language model, so exact wording and source previews can vary.
 
 ## Run locally
 
-The application uses Docker for PostgreSQL/pgvector, Ollama for the chat and
-embedding models, and Maven to run the Spring Boot application.
-
 ### Prerequisites
 
-Install these tools once:
-
-- Java 17
-- Docker Desktop with Docker Compose
-- Maven
-- Ollama
-
-On macOS, install them with Homebrew:
-
-```bash
-brew install openjdk@17 maven ollama
-```
-
-Start Docker Desktop before running the commands below. Verify the tools:
-
-```bash
-java -version
-mvn -version
-docker --version
-docker compose version
-ollama --version
-```
-
-### One-time Ollama setup
-
-Download the models required by the application:
+Install Java 17, Maven, Docker with Docker Compose, and [Ollama](https://ollama.com/). Download the configured Ollama models once:
 
 ```bash
 ollama pull llama3.2
 ollama pull nomic-embed-text
 ```
 
-### Start the application
+### Start services
 
-First, open a terminal and move to the project root. Run this command before
-any project command so Docker Compose can find `docker-compose.yml`:
-
-```bash
-cd /Users/anuraggupta/Documents/ragchatbot
-```
-
-Use three terminal windows and leave the required processes running.
-
-**Terminal 1 - start Postgres with pgvector:**
+From the project root, start PostgreSQL:
 
 ```bash
-cd /Users/anuraggupta/Documents/ragchatbot
 docker compose up -d
-docker compose ps
 ```
 
-The `postgres` service should show as running and is available at
-`localhost:5432`. If the terminal says `no configuration file provided`, run
-`cd /Users/anuraggupta/Documents/ragchatbot` first. Alternatively, specify the
-file explicitly:
-
-```bash
-docker compose -f /Users/anuraggupta/Documents/ragchatbot/docker-compose.yml up -d
-```
-
-**Terminal 2 - start Ollama:**
+Make sure Ollama is running. If it is not already running as a desktop service, start it in a separate terminal:
 
 ```bash
 ollama serve
 ```
 
-If Ollama is already running through the Ollama desktop app, skip this step.
-The application expects Ollama at `http://localhost:11434`.
-
-**Terminal 3 - start the Spring Boot server:**
+Start the Spring Boot application from the project root:
 
 ```bash
-cd /Users/anuraggupta/Documents/ragchatbot
 mvn spring-boot:run
 ```
 
-The API is ready when the logs show that Spring Boot has started. It listens on
-`http://localhost:8080`. The first startup creates the pgvector schema
-automatically.
+The API listens at `http://localhost:8080`. Spring AI initializes the pgvector schema on startup.
 
-### Verify the application
+## Try the sample PDF
 
-In a fourth terminal, run these commands from the project root:
+### Upload and index it
+
+Use multipart form data with a field named `file`:
 
 ```bash
-cd /Users/anuraggupta/Documents/ragchatbot
-curl -F "file=@sample-data/rag-demo.txt" http://localhost:8080/api/ingest
+curl -X POST http://localhost:8080/api/ingest-pdf \
+  -F "file=@sample-data/sample_rag_knowledge_base.pdf"
+```
 
+The response contains the number of indexed chunks. The count depends on document extraction and chunking; for example:
+
+```json
+{
+  "chunksIndexed": 4,
+  "message": "Indexed 4 chunks from sample_rag_knowledge_base.pdf"
+}
+```
+
+This is an illustrative response; the actual count depends on document extraction and chunking.
+
+### Ask a question
+
+```bash
 curl -X POST http://localhost:8080/api/chat \
   -H "Content-Type: application/json" \
-  -d '{"question":"What does the deployment process look like?"}'
+  -d '{"question":"What are the prerequisites for connecting to the corporate VPN?"}'
 ```
 
-The ingest request should report the number of indexed chunks. The chat request
-should return an answer with source chunks.
+The actual answer and retrieved snippets depend on Ollama and retrieval results. An illustrative response for the included PDF could look like:
 
-### Daily startup
+```json
+{
+  "answer": "Use an approved device that is enrolled in endpoint management, and make sure you have completed multi-factor authentication (MFA) registration before connecting.",
+  "sourceChunks": [
+    "Employees can access internal company applications from an approved device by connecting to the corporate VPN. Before co..."
+  ]
+}
+```
 
-After the one-time setup, repeat this sequence:
+`sourceChunks` contains previews of retrieved text, not full citations. Preview content and the model's answer can vary from run to run.
 
-**Terminal 1:**
+Other useful questions for this fixture:
+
+```json
+{"question":"Which VPN profile should an employee select?"}
+```
+
+```json
+{"question":"What should an employee do if the VPN connection fails?"}
+```
+
+```json
+{"question":"Can an employee share their password or MFA code with IT support?"}
+```
+
+```json
+{"question":"Does this document explain how to install the VPN client? If not, say that the information is not provided."}
+```
+
+The final question exercises the document's stated limitation: it does not provide VPN client installation instructions. The system prompt instructs the model to say when supplied context is insufficient rather than inventing details.
+
+## API reference
+
+### `POST /api/ingest`
+
+Ingest a text file as multipart form data:
 
 ```bash
-cd /Users/anuraggupta/Documents/ragchatbot
-docker compose up -d
+curl -X POST http://localhost:8080/api/ingest \
+  -F "file=@sample-data/rag-demo.txt"
 ```
 
-**Terminal 2:**
+### `POST /api/ingest-pdf`
+
+Ingest a PDF as multipart form data. The controller accepts filenames ending in `.pdf` (case-insensitive) and returns HTTP 400 for other extensions. This is a filename-extension check, not a guarantee that the uploaded file contents are a valid PDF.
 
 ```bash
-ollama serve
+curl -X POST http://localhost:8080/api/ingest-pdf \
+  -F "file=@sample-data/sample_rag_knowledge_base.pdf"
 ```
 
-**Terminal 3:**
+Both ingestion endpoints return this response shape:
+
+```json
+{
+  "chunksIndexed": 4,
+  "message": "Indexed 4 chunks from sample_rag_knowledge_base.pdf"
+}
+```
+
+The chunk count shown here is illustrative and will vary with the uploaded content.
+
+### `POST /api/chat`
+
+Request:
+
+```json
+{
+  "question": "Which VPN profile should an employee select?"
+}
+```
+
+Response shape:
+
+```json
+{
+  "answer": "Select the profile named Corporate Remote Access.",
+  "sourceChunks": [
+    "Open the company-approved VPN client. Choose the profile named..."
+  ]
+}
+```
+
+The response is generated using the currently indexed documents; the example is illustrative.
+
+### `POST /api/chat/stream`
+
+Accepts the same JSON request as `/api/chat` and streams generated text using Server-Sent Events:
 
 ```bash
-cd /Users/anuraggupta/Documents/ragchatbot
-mvn spring-boot:run
+curl -N -X POST http://localhost:8080/api/chat/stream \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What troubleshooting steps are recommended if the VPN connection fails?"}'
 ```
 
-Run the `ollama pull` commands again only when adding or changing models.
+## RAG pipeline and implementation
 
-### Stop the application
+```text
+Text/PDF upload
+      -> text extraction
+      -> chunking (800-token target, 350-token overlap)
+      -> nomic-embed-text embeddings
+      -> PostgreSQL/pgvector
 
-- Stop Spring Boot and `ollama serve` with `Ctrl+C` in their terminals.
-- Stop Postgres when it is no longer needed:
+Question
+      -> embedding and cosine-similarity search
+      -> up to 6 retrieved chunks
+      -> llama3.2 with retrieved context
+      -> answer and source previews
+```
 
-  ```bash
-  cd /Users/anuraggupta/Documents/ragchatbot
-  docker compose down
-  ```
+Chat retrieval first uses a similarity threshold of `0.35`; if that search returns no chunks, it retries for the best six matches without the threshold. The chat prompt asks the model to answer only from the provided context and identify missing information.
 
-`docker compose down` keeps the database data in the `pgdata` volume. To
-delete the local database and all ingested documents as well, use:
+The uploaded files are processed from temporary files; the application stores extracted chunks and their embeddings in the vector store, not a permanent copy of the original upload. PDF pages retain reader metadata, and source metadata is attached to the documents.
+
+## Configuration and local data
+
+Settings are in `src/main/resources/application.yml`. By default the application connects to:
+
+- PostgreSQL: `localhost:5432`, database `ragdb`
+- Ollama: `http://localhost:11434`
+- API: `http://localhost:8080`
+
+The current PostgreSQL username and password in the local configuration are development defaults; replace them and use managed secrets before deploying beyond local development.
+
+Stop PostgreSQL while preserving indexed data:
+
+```bash
+docker compose down
+```
+
+Delete the database volume and all indexed data:
 
 ```bash
 docker compose down -v
 ```
 
-### Troubleshooting
+## Project layout
 
-- **Cannot connect to Postgres:** make sure Docker Desktop is running and
-  check `docker compose ps` and `docker compose logs postgres`.
-- **Cannot connect to Ollama:** make sure `ollama serve` is running and verify
-  with `ollama list`.
-- **Model not found:** run `ollama pull llama3.2` and
-  `ollama pull nomic-embed-text`.
-- **Port already in use:** stop the process using port `5432`, `11434`, or
-  `8080`, or change the corresponding application configuration.
-
-## Usage
-
-**Ingest a document:**
-```bash
-curl -F "file=@your-notes.txt" http://localhost:8080/api/ingest
-```
-
-**Ask a question:**
-```bash
-curl -X POST http://localhost:8080/api/chat \
-  -H "Content-Type: application/json" \
-  -d '{"question":"What does the deployment process look like?"}'
-```
-
-## Project structure
-```
+```text
 src/main/java/com/example/ragchatbot/
-├── RagChatbotApplication.java   # entry point
-├── controller/RagController.java # REST endpoints: /api/ingest, /api/chat
-├── service/
-│   ├── IngestionService.java     # chunking + embedding + storage
-│   └── ChatService.java          # similarity search + prompt + LLM call
-└── model/Dtos.java               # request/response records
+├── RagChatbotApplication.java
+├── controller/RagController.java
+├── model/Dtos.java
+└── service/
+    ├── ChatService.java
+    └── IngestionService.java
 ```
 
-## Next steps to extend this
-- Swap `TextReader` for a `PdfDocumentReader` (Spring AI has one) to ingest PDFs directly
-- Add metadata filtering (e.g. filter by source doc) to `SearchRequest`
-- Stream responses instead of blocking (`chatClient.prompt()...stream()`)
-- Add a simple frontend, or wire this into a Slack/Teams bot
-- Use different Ollama chat or embedding models if needed
-- Add evaluation: log question/answer/sources and periodically review for hallucination or missed retrieval
-
-## Notes
-- `initialize-schema: true` in `application.yml` auto-creates the pgvector table on first run — fine for dev, turn it off and manage schema explicitly for production.
-- `nomic-embed-text` produces 768-dimensional embeddings. If you previously used OpenAI embeddings, reset the development database before restarting and re-ingest all documents.
-- `ChatService` retrieves up to 6 chunks with a 0.35 similarity threshold. If no
-  chunks pass that threshold, it retries with the best 6 matches so short or
-  differently worded questions still receive useful context.
+- `RagController` exposes the upload, chat, and streaming API endpoints.
+- `IngestionService` extracts text, splits documents, and stores chunks.
+- `ChatService` retrieves relevant chunks and calls the chat model.
+- `Dtos` defines the request and response data structures.

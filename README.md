@@ -1,254 +1,107 @@
-# RAG Chatbot
+# Tech Mentor (RAG chatbot)
 
-A Spring Boot API that lets you upload text documents or PDFs, then ask questions answered using information retrieved from those documents. It uses Retrieval-Augmented Generation (RAG): the application searches your indexed content and gives relevant passages to a language model as context.
+A local, private chatbot that acts as a senior mentor for **Java, Spring, SQL / RDBMS and the
+surrounding tools** (Git, Docker, Maven, testing...). It runs entirely on your machine with Ollama.
 
-## What the application does
+It combines three ingredients on every question:
 
-1. Accepts a `.txt` upload at `POST /api/ingest` or a `.pdf` upload at `POST /api/ingest-pdf`.
-2. Extracts text and splits it into overlapping chunks.
-3. Creates an embedding for each chunk and stores the text, vector, and metadata in PostgreSQL with pgvector.
-4. Accepts a question at `POST /api/chat`, retrieves up to six similar chunks, and sends the question and retrieved context to Ollama.
-5. Returns the generated answer and previews of the retrieved source chunks.
+| Ingredient | What it does | Where |
+|---|---|---|
+| **Expert persona** | A detailed system prompt: how to teach, what to cover, honesty rules | `src/main/resources/prompts/tech-mentor-system.txt` |
+| **RAG** | Your own notes, PDFs and team standards are chunked, embedded and searched; relevant chunks are added to the prompt | `IngestionService`, `ChatService.retrieve` |
+| **Conversation memory** | The last 20 messages are stored in PostgreSQL and sent to the model, so follow-ups work and survive restarts | `MemoryConfig`, `MessageChatMemoryAdvisor` |
 
-The project also provides `POST /api/chat/stream` to stream generated answer text as it arrives.
+The model's own knowledge stays the main source for general questions ("how does HashMap work?").
+Your documents are used when they are relevant (for example "what are our database naming conventions?").
 
-## Technology
+## What changed from the previous version
 
-- Java 17, Spring Boot 3.3.4, Spring AI 1.0.0-M3
-- Ollama: `llama3.2` for chat and `nomic-embed-text` for 768-dimensional embeddings
-- PostgreSQL 16 with pgvector and an HNSW vector index
-- Maven and Docker Compose
+- **Upgraded** Spring AI `1.0.0-M3` to `1.1.8` and Spring Boot `3.3.4` to `3.5.15` (Java stays at 17).
+  The milestone API was different, so `ChatService` and `IngestionService` were adapted.
+- **Better model**: `qwen2.5-coder:7b` (code-focused) instead of `llama3.2`. Switch with `OLLAMA_CHAT_MODEL`.
+- **Context window** set to 8192 tokens (`num-ctx`), otherwise Ollama's small default silently cuts the prompt.
+- **Expert system prompt** loaded from a file, with the retrieved context passed as a template parameter
+  (so code containing `{ }` can never break the prompt).
+- **Persistent memory** in PostgreSQL (`spring-ai-starter-model-chat-memory-repository-jdbc`) plus
+  `GET/DELETE /api/history`.
+- **RAG tuned for a mentor**: top 4 chunks above a similarity threshold, no "nearest 6 regardless of score"
+  fallback, and short follow-up questions are enriched with the previous question before searching.
+- **Chat UI** at `/` with streaming answers, code blocks, source list, document upload and "New chat".
+- **Sample knowledge base** `sample-data/team-engineering-standards.md` (company conventions no public model knows).
+- **Bug fix**: uploaded files used to be stored with a temporary file name as their source; the original name is now kept.
+- Streaming events are JSON objects, so spaces at the start of a token are not lost.
 
-## Included sample documents
+## Prerequisites
 
-- `sample-data/sample_rag_knowledge_base.pdf` — the main PDF demo fixture. It covers RAG concepts and includes sample company IT guidance for corporate VPN access, troubleshooting, and account security.
-- `sample-data/rag-demo.txt` — an additional text fixture about the Atlas Notes deployment and rollback process.
-
-The sample PDF is suitable for trying questions such as:
-
-- What are the prerequisites for connecting to the corporate VPN?
-- Which VPN profile should an employee select?
-- What should someone do if the VPN connection fails?
-- Can an employee share their password or MFA code with IT support?
-- Does this document explain how to install the VPN client?
-
-Answers depend on the document chunks retrieved and the local language model, so exact wording and source previews can vary.
-
-## Run locally
-
-### Prerequisites
-
-Install Java 17, Maven, Docker with Docker Compose, and [Ollama](https://ollama.com/). Download the configured Ollama models once:
+- Java 17+ and Maven 3.9+
+- Docker with Docker Compose
+- [Ollama](https://ollama.com/) (about 8 GB of free RAM for the 7B model; use `qwen2.5-coder:14b` if you have 16 GB or more)
 
 ```bash
-ollama pull llama3.2
+ollama pull qwen2.5-coder:7b
 ollama pull nomic-embed-text
 ```
 
-### Start services
-
-From the project root, start PostgreSQL:
+## Run
 
 ```bash
-docker compose up -d
-```
-
-Make sure Ollama is running. If it is not already running as a desktop service, start it in a separate terminal:
-
-```bash
-ollama serve
-```
-
-Start the Spring Boot application from the project root:
-
-```bash
+docker compose up -d          # PostgreSQL 16 + pgvector
+ollama serve                  # skip if Ollama already runs as a desktop service
 mvn spring-boot:run
 ```
 
-The API listens at `http://localhost:8080`. Spring AI initializes the pgvector schema on startup.
+Open <http://localhost:8080>.
 
-## Try the sample PDF
+Tables are created automatically on first start (the vector store and `SPRING_AI_CHAT_MEMORY`).
+If you ran the older version, its vector table is compatible (same 768 dimensions and cosine distance).
 
-### Upload and index it
+## Try it
 
-Use multipart form data with a field named `file`:
+1. Ask a general question: **"Explain how HashMap works internally"**.
+2. Ask a follow-up using memory: **"and what changes in Java 8?"**. Restart the app and reload the page: the conversation is still there.
+3. Click **Add document** and upload `sample-data/team-engineering-standards.md`.
+4. Ask **"What are our database naming conventions?"**. The answer should quote your file and list it under *Knowledge base sources used*.
+5. Ask **"Review this: `select * from sales_order where customer_id = 5`, which index would you add?"** and compare with the standards.
 
-```bash
-curl -X POST http://localhost:8080/api/ingest-pdf \
-  -F "file=@sample-data/sample_rag_knowledge_base.pdf"
-```
-
-The response contains the number of indexed chunks. The count depends on document extraction and chunking; for example:
-
-```json
-{
-  "chunksIndexed": 4,
-  "message": "Indexed 4 chunks from sample_rag_knowledge_base.pdf"
-}
-```
-
-This is an illustrative response; the actual count depends on document extraction and chunking.
-
-### Ask a question
+## API
 
 ```bash
-curl -X POST http://localhost:8080/api/chat \
-  -H "Content-Type: application/json" \
-  -d '{"question":"What are the prerequisites for connecting to the corporate VPN?"}'
+# add knowledge (text, markdown, code, SQL ...) or a PDF
+curl -F "file=@sample-data/team-engineering-standards.md" http://localhost:8080/api/ingest
+curl -F "file=@sample-data/sample_rag_knowledge_base.pdf"  http://localhost:8080/api/ingest-pdf
+
+# ask (reuse conversationId to continue; omit it to start a new conversation)
+curl -X POST http://localhost:8080/api/chat -H "Content-Type: application/json" \
+  -d '{"question":"Explain the N+1 problem in JPA","conversationId":"demo"}'
+
+# streaming (Server-Sent Events with JSON payloads)
+curl -N -X POST http://localhost:8080/api/chat/stream -H "Content-Type: application/json" \
+  -d '{"question":"When should I add an index?","conversationId":"demo"}'
+
+# history
+curl "http://localhost:8080/api/history?conversationId=demo"
+curl -X DELETE "http://localhost:8080/api/history?conversationId=demo"
 ```
 
-The actual answer and retrieved snippets depend on Ollama and retrieval results. An illustrative response for the included PDF could look like:
+`conversationId` can be at most 36 characters (the database column size; a UUID fits exactly).
 
-```json
-{
-  "answer": "Use an approved device that is enrolled in endpoint management, and make sure you have completed multi-factor authentication (MFA) registration before connecting.",
-  "sourceChunks": [
-    "Employees can access internal company applications from an approved device by connecting to the corporate VPN. Before co..."
-  ]
-}
-```
+## Configuration (`src/main/resources/application.yml`)
 
-`sourceChunks` contains previews of retrieved text, not full citations. Preview content and the model's answer can vary from run to run.
+| Setting | Meaning |
+|---|---|
+| `OLLAMA_CHAT_MODEL` | chat model, default `qwen2.5-coder:7b` |
+| `spring.ai.ollama.chat.options.num-ctx` | context window in tokens (raise it if you retrieve more chunks) |
+| `app.rag.top-k` | chunks retrieved per question (4) |
+| `app.rag.similarity-threshold` | minimum similarity score (0.35). Watch the `RAG: score=...` DEBUG logs and adjust |
+| `app.memory.max-messages` | messages of history sent to the model (20) |
 
-Other useful questions for this fixture:
+## Limits to know about
 
-```json
-{"question":"Which VPN profile should an employee select?"}
-```
+- A 7B local model is good for learning and everyday questions, but it will make mistakes on deep or
+  very recent topics. Always verify important answers against official documentation.
+- The chatbot cannot run code; the prompt tells it not to pretend it did.
+- Re-uploading the same file adds its chunks again (duplicates). Delete rows from the `vector_store`
+  table first if you want to replace a document.
+- There is no authentication; keep it on localhost.
 
-```json
-{"question":"What should an employee do if the VPN connection fails?"}
-```
-
-```json
-{"question":"Can an employee share their password or MFA code with IT support?"}
-```
-
-```json
-{"question":"Does this document explain how to install the VPN client? If not, say that the information is not provided."}
-```
-
-The final question exercises the document's stated limitation: it does not provide VPN client installation instructions. The system prompt instructs the model to say when supplied context is insufficient rather than inventing details.
-
-## API reference
-
-### `POST /api/ingest`
-
-Ingest a text file as multipart form data:
-
-```bash
-curl -X POST http://localhost:8080/api/ingest \
-  -F "file=@sample-data/rag-demo.txt"
-```
-
-### `POST /api/ingest-pdf`
-
-Ingest a PDF as multipart form data. The controller accepts filenames ending in `.pdf` (case-insensitive) and returns HTTP 400 for other extensions. This is a filename-extension check, not a guarantee that the uploaded file contents are a valid PDF.
-
-```bash
-curl -X POST http://localhost:8080/api/ingest-pdf \
-  -F "file=@sample-data/sample_rag_knowledge_base.pdf"
-```
-
-Both ingestion endpoints return this response shape:
-
-```json
-{
-  "chunksIndexed": 4,
-  "message": "Indexed 4 chunks from sample_rag_knowledge_base.pdf"
-}
-```
-
-The chunk count shown here is illustrative and will vary with the uploaded content.
-
-### `POST /api/chat`
-
-Request:
-
-```json
-{
-  "question": "Which VPN profile should an employee select?"
-}
-```
-
-Response shape:
-
-```json
-{
-  "answer": "Select the profile named Corporate Remote Access.",
-  "sourceChunks": [
-    "Open the company-approved VPN client. Choose the profile named..."
-  ]
-}
-```
-
-The response is generated using the currently indexed documents; the example is illustrative.
-
-### `POST /api/chat/stream`
-
-Accepts the same JSON request as `/api/chat` and streams generated text using Server-Sent Events:
-
-```bash
-curl -N -X POST http://localhost:8080/api/chat/stream \
-  -H "Content-Type: application/json" \
-  -d '{"question":"What troubleshooting steps are recommended if the VPN connection fails?"}'
-```
-
-## RAG pipeline and implementation
-
-```text
-Text/PDF upload
-      -> text extraction
-      -> chunking (800-token target, 350-token overlap)
-      -> nomic-embed-text embeddings
-      -> PostgreSQL/pgvector
-
-Question
-      -> embedding and cosine-similarity search
-      -> up to 6 retrieved chunks
-      -> llama3.2 with retrieved context
-      -> answer and source previews
-```
-
-Chat retrieval first uses a similarity threshold of `0.35`; if that search returns no chunks, it retries for the best six matches without the threshold. The chat prompt asks the model to answer only from the provided context and identify missing information.
-
-The uploaded files are processed from temporary files; the application stores extracted chunks and their embeddings in the vector store, not a permanent copy of the original upload. PDF pages retain reader metadata, and source metadata is attached to the documents.
-
-## Configuration and local data
-
-Settings are in `src/main/resources/application.yml`. By default the application connects to:
-
-- PostgreSQL: `localhost:5432`, database `ragdb`
-- Ollama: `http://localhost:11434`
-- API: `http://localhost:8080`
-
-The current PostgreSQL username and password in the local configuration are development defaults; replace them and use managed secrets before deploying beyond local development.
-
-Stop PostgreSQL while preserving indexed data:
-
-```bash
-docker compose down
-```
-
-Delete the database volume and all indexed data:
-
-```bash
-docker compose down -v
-```
-
-## Project layout
-
-```text
-src/main/java/com/example/ragchatbot/
-├── RagChatbotApplication.java
-├── controller/RagController.java
-├── model/Dtos.java
-└── service/
-    ├── ChatService.java
-    └── IngestionService.java
-```
-
-- `RagController` exposes the upload, chat, and streaming API endpoints.
-- `IngestionService` extracts text, splits documents, and stores chunks.
-- `ChatService` retrieves relevant chunks and calls the chat model.
-- `Dtos` defines the request and response data structures.
+See [LEARNING-GUIDE.md](LEARNING-GUIDE.md) for how each part works and exercises to extend it.

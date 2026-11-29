@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tech Mentor</title>
+<style>
+  :root { --bg:#f4f5f8; --card:#fff; --ink:#1b2030; --muted:#6a7287; --accent:#2f5bea; --user:#2f5bea; --bot:#eef0f6; --code:#12161f; --codeink:#e6e9f2; --line:#d9dce6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151d; --card:#1b2030; --ink:#e8ebf3; --muted:#99a2b8; --accent:#5b86ff; --user:#3a63e8; --bot:#262d41; --code:#0c0f16; --codeink:#e6e9f2; --line:#343c54; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); display:flex; justify-content:center; }
+  main { width:100%; max-width:820px; height:100vh; display:flex; flex-direction:column; padding:14px; gap:10px; }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+  h1 { font-size:18px; margin:0; }
+  h1 small { font-weight:400; color:var(--muted); font-size:13px; margin-left:6px; }
+  .controls { display:flex; gap:8px; }
+  button, textarea { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:7px 11px; }
+  button { cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.55; cursor:default; }
+  #log { flex:1; overflow-y:auto; background:var(--card); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:12px; }
+  .msg { max-width:92%; padding:9px 13px; border-radius:14px; word-wrap:break-word; overflow-wrap:anywhere; }
+  .user { align-self:flex-end; background:var(--user); color:#fff; border-bottom-right-radius:4px; white-space:pre-wrap; }
+  .assistant { align-self:flex-start; background:var(--bot); border-bottom-left-radius:4px; width:100%; }
+  .assistant .text { white-space:pre-wrap; }
+  .assistant code { background:rgba(127,127,127,.2); padding:1px 5px; border-radius:4px; font:13px ui-monospace, Menlo, monospace; }
+  .assistant pre { position:relative; background:var(--code); color:var(--codeink); padding:12px; border-radius:8px; overflow-x:auto; margin:8px 0; }
+  .assistant pre code { background:none; padding:0; color:inherit; }
+  .assistant pre[data-lang]::before { content:attr(data-lang); position:absolute; top:4px; right:10px; font-size:11px; color:#8b93a8; }
+  details.sources { margin-top:8px; font-size:13px; color:var(--muted); }
+  details.sources div { padding:2px 0; }
+  .note { align-self:center; color:var(--muted); font-size:13px; text-align:center; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chips button { font-size:13px; padding:4px 10px; border-radius:999px; }
+  form { display:flex; gap:8px; align-items:flex-end; }
+  textarea { flex:1; resize:none; max-height:160px; }
+  input[type=file] { display:none; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Tech Mentor <small>Java · SQL · Spring · tools</small></h1>
+    <div class="controls">
+      <button id="upload" type="button" title="Add a document to the knowledge base (txt, md, java, sql, pdf)">Add document</button>
+      <button id="newChat" type="button">New chat</button>
+      <input id="file" type="file" accept=".txt,.md,.java,.sql,.xml,.yml,.yaml,.json,.properties,.pdf">
+    </div>
+  </header>
+
+  <div id="log" aria-live="polite"></div>
+  <div class="chips" id="chips"></div>
+
+  <form id="form">
+    <textarea id="text" rows="1" placeholder="Ask about Java, SQL, Spring, Docker... (Enter to send, Shift+Enter for a new line)" required></textarea>
+    <button class="primary" id="send" type="submit">Send</button>
+  </form>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const log = $('log'), text = $('text'), send = $('send');
+
+const SUGGESTIONS = [
+  'Explain how HashMap works internally',
+  'INNER JOIN vs LEFT JOIN with examples',
+  'What is the N+1 problem in JPA and how do I fix it?',
+  'When should I add an index in PostgreSQL?',
+  'What are our database naming conventions?'
+];
+
+// The conversation id is kept in the browser; the history itself lives in PostgreSQL.
+let conversationId = localStorage.getItem('conversationId') || newId();
+function newId() { const id = crypto.randomUUID(); localStorage.setItem('conversationId', id); return id; }
+
+/* ---- rendering: model output is only ever inserted as text, never as HTML ---- */
+function render(el, content) {
+  el.textContent = '';
+  content.split('```').forEach((part, i) => {
+    if (i % 2 === 1) {                                   // fenced code block
+      const nl = part.indexOf('\n');
+      const lang = nl >= 0 ? part.slice(0, nl).trim() : '';
+      const code = nl >= 0 ? part.slice(nl + 1) : part;
+      const pre = document.createElement('pre');
+      if (lang) pre.dataset.lang = lang;
+      const c = document.createElement('code');
+      c.textContent = code.replace(/\n$/, '');
+      pre.appendChild(c);
+      el.appendChild(pre);
+    } else if (part) {                                   // normal text with `inline code`
+      const div = document.createElement('div');
+      div.className = 'text';
+      part.split(/(`[^`\n]+`)/).forEach(seg => {
+        if (seg.length > 2 && seg.startsWith('`') && seg.endsWith('`')) {
+          const c = document.createElement('code');
+          c.textContent = seg.slice(1, -1);
+          div.appendChild(c);
+        } else {
+          div.appendChild(document.createTextNode(seg));
+        }
+      });
+      el.appendChild(div);
+    }
+  });
+}
+
+function addMessage(role, content) {
+  const el = document.createElement('div');
+  el.className = 'msg ' + role;
+  if (role === 'assistant') render(el, content); else el.textContent = content;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+
+function addNote(content) {
+  const el = document.createElement('div');
+  el.className = 'note';
+  el.textContent = content;
+  log.appendChild(el);
+}
+
+function addSources(el, sources) {
+  if (!sources || !sources.length) return;
+  const d = document.createElement('details');
+  d.className = 'sources';
+  const s = document.createElement('summary');
+  s.textContent = 'Knowledge base sources used (' + sources.length + ')';
+  d.appendChild(s);
+  sources.forEach(x => { const row = document.createElement('div'); row.textContent = x; d.appendChild(row); });
+  el.appendChild(d);
+}
+
+/* ---- history ---- */
+async function loadHistory() {
+  log.innerHTML = '';
+  try {
+    const res = await fetch('/api/history?conversationId=' + encodeURIComponent(conversationId));
+    const lines = await res.json();
+    if (lines.length) {
+      addNote('Conversation restored from the database');
+      lines.forEach(l => addMessage(l.role, l.text));
+    } else {
+      addNote('Ask me anything about Java, SQL, Spring, Docker, Git... or add your own notes with "Add document".');
+    }
+  } catch (e) {
+    addNote('Could not load history: ' + e.message);
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
+/* ---- streaming chat (Server-Sent Events carrying small JSON objects) ---- */
+async function ask(question) {
+  addMessage('user', question);
+  const bubble = addMessage('assistant', '');
+  const sourcesBox = document.createElement('div');
+  let answer = '';
+  bubble.textContent = 'Thinking...';
+  send.disabled = true;
+
+  const onEvent = data => {
+    if (data.sources) { addSources(sourcesBox, data.sources); }
+    if (data.token) {
+      answer += data.token;
+      render(bubble, answer);
+      bubble.appendChild(sourcesBox);
+      log.scrollTop = log.scrollHeight;
+    }
+    if (data.error) { answer += '\n\n' + data.error; render(bubble, answer); }
+  };
+
+  try {
+    const res = await fetch('/api/chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, conversationId })
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let end;
+      while ((end = buffer.indexOf('\n\n')) >= 0) {          // events are separated by a blank line
+        const raw = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const payload = raw.split('\n').filter(l => l.startsWith('data:')).map(l => l.slice(5)).join('');
+        if (payload) onEvent(JSON.parse(payload));
+      }
+    }
+    if (!answer) render(bubble, '(empty answer)');
+  } catch (e) {
+    render(bubble, 'Error: ' + e.message + '. Are Ollama and PostgreSQL running?');
+  } finally {
+    send.disabled = false;
+    log.scrollTop = log.scrollHeight;
+    text.focus();
+  }
+}
+
+/* ---- document upload ---- */
+$('upload').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', async () => {
+  const file = $('file').files[0];
+  if (!file) return;
+  const endpoint = file.name.toLowerCase().endsWith('.pdf') ? '/api/ingest-pdf' : '/api/ingest';
+  const form = new FormData();
+  form.append('file', file);
+  addNote('Indexing ' + file.name + '...');
+  try {
+    const res = await fetch(endpoint, { method: 'POST', body: form });
+    const body = await res.json();
+    addNote(res.ok ? body.message : 'Upload failed: ' + (body.message || res.status));
+  } catch (e) {
+    addNote('Upload failed: ' + e.message);
+  }
+  $('file').value = '';
+  log.scrollTop = log.scrollHeight;
+});
+
+/* ---- wiring ---- */
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const q = text.value.trim();
+  if (!q || send.disabled) return;
+  text.value = '';
+  text.style.height = 'auto';
+  ask(q);
+});
+text.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('form').requestSubmit(); }
+});
+text.addEventListener('input', () => { text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight, 160) + 'px'; });
+
+$('newChat').addEventListener('click', () => { conversationId = newId(); loadHistory(); });
+
+SUGGESTIONS.forEach(s => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = s;
+  b.addEventListener('click', () => { if (!send.disabled) ask(s); });
+  $('chips').appendChild(b);
+});
+
+loadHistory();
+</script>
+</body>
+</html>

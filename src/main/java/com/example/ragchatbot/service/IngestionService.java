@@ -20,31 +20,37 @@ public class IngestionService {
 
     public IngestionService(VectorStore vectorStore) {
         this.vectorStore = vectorStore;
-        // ~800 tokens per chunk with ~100 token overlap is a reasonable default
-        // for doc/wiki-style content. Tune for your corpus.
-        this.splitter = new TokenTextSplitter(800, 350, 5, 10000, true);
+        // Constructor arguments (see TokenTextSplitter):
+        //   800   = target chunk size in tokens
+        //   350   = minimum chunk size in CHARACTERS. A chunk is only cut at a sentence end if
+        //           that end is after this many characters. This is NOT an overlap:
+        //           TokenTextSplitter does not overlap chunks at all.
+        //   5     = chunks shorter than this many characters are not embedded
+        //   10000 = maximum number of chunks per document
+        //   true  = keep line separators inside the chunks
+        this.splitter = new TokenTextSplitter(800, 350, 5, 10000, true, List.of('.', '?', '!', '\n'));
     }
 
     /**
-     * Reads a single text resource, splits it into chunks, embeds each chunk,
-     * and writes the embeddings + text into pgvector.
+     * Reads a text-like resource (txt, md, java, sql, ...), splits it into chunks, embeds each
+     * chunk, and writes the embeddings + text into pgvector.
+     *
+     * @param sourceName the ORIGINAL file name. It is stored as metadata and shown to the user
+     *                   as the answer's source, so it must not be the temporary upload name.
      */
-    public int ingestResource(Resource resource) {
-        TextReader reader = new TextReader(resource);
-        reader.getCustomMetadata().put("source", resource.getFilename());
-
-        List<Document> rawDocs = reader.get();
-        List<Document> chunks = splitter.apply(rawDocs);
-
-        vectorStore.add(chunks);
-        return chunks.size();
+    public int ingestResource(Resource resource, String sourceName) {
+        List<Document> rawDocs = new TextReader(resource).get();
+        // TextReader sets "source" to the resource's file name (a temp file for uploads),
+        // so we overwrite it AFTER reading.
+        rawDocs.forEach(doc -> doc.getMetadata().put("source", sourceName));
+        return splitAndStore(rawDocs);
     }
 
     /**
-     * Reads a PDF page-by-page (so each Document keeps its source page number
-     * in metadata), splits into chunks, embeds, and stores them.
+     * Reads a PDF page-by-page (so each Document keeps its source page number in metadata),
+     * splits into chunks, embeds, and stores them.
      */
-    public int ingestPdf(Resource resource) {
+    public int ingestPdf(Resource resource, String sourceName) {
         PdfDocumentReaderConfig config = PdfDocumentReaderConfig.builder()
                 .withPageTopMargin(0)
                 .withPageExtractedTextFormatter(ExtractedTextFormatter.builder()
@@ -53,13 +59,17 @@ public class IngestionService {
                 .withPagesPerDocument(1)
                 .build();
 
-        PagePdfDocumentReader reader = new PagePdfDocumentReader(resource, config);
+        List<Document> rawDocs = new PagePdfDocumentReader(resource, config).get();
+        rawDocs.forEach(doc -> doc.getMetadata().put("source", sourceName));
+        return splitAndStore(rawDocs);
+    }
 
-        List<Document> rawDocs = reader.get();
-        rawDocs.forEach(doc -> doc.getMetadata().put("source", resource.getFilename()));
-
+    private int splitAndStore(List<Document> rawDocs) {
         List<Document> chunks = splitter.apply(rawDocs);
-        vectorStore.add(chunks);
+        if (chunks.isEmpty()) {
+            return 0;
+        }
+        vectorStore.add(chunks);   // embeds every chunk with nomic-embed-text, then inserts into pgvector
         return chunks.size();
     }
 }

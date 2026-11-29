@@ -1,3 +1,8 @@
+> **Note (v0.2):** this document describes the first version of the project (Spring AI 1.0.0-M3, `llama3.2`,
+> top-6 retrieval without a threshold). Since v0.2 the app uses Spring AI 1.1.8, a similarity threshold, persistent
+> chat memory and an expert system prompt, and `TokenTextSplitter`'s 350 is a minimum length in characters, not an overlap.
+> See [README.md](README.md) and [LEARNING-GUIDE.md](LEARNING-GUIDE.md) for the current behaviour.
+
 # RAG Chatbot Flow
 
 This application uses Retrieval-Augmented Generation (RAG). Documents are

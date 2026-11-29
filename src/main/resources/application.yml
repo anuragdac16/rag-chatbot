@@ -7,13 +7,23 @@ spring:
     username: postgres
     password: postgres
 
+  servlet:
+    multipart:
+      max-file-size: 25MB      # Spring's default is 1MB, too small for most PDFs
+      max-request-size: 25MB
+
   ai:
     ollama:
-      base-url: http://localhost:11434
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
       chat:
         options:
-          model: llama3.2
-          temperature: 0.3
+          # A code-focused model is a big upgrade over a general model for Java/SQL questions.
+          # Override without editing this file:  OLLAMA_CHAT_MODEL=qwen2.5-coder:14b mvn spring-boot:run
+          model: ${OLLAMA_CHAT_MODEL:qwen2.5-coder:7b}
+          temperature: 0.2       # low = more precise and repeatable answers for code
+          # Context window in tokens. Ollama's default is small, so a long prompt (persona +
+          # retrieved chunks + chat history) would be silently truncated. 8192 is a good start.
+          num-ctx: 8192
       embedding:
         options:
           model: nomic-embed-text
@@ -22,8 +32,22 @@ spring:
       pgvector:
         index-type: HNSW
         distance-type: COSINE_DISTANCE
-        dimensions: 768
+        dimensions: 768          # must match the embedding model (nomic-embed-text = 768)
         initialize-schema: true
+
+    chat:
+      memory:
+        repository:
+          jdbc:
+            # Creates the SPRING_AI_CHAT_MEMORY table in the same PostgreSQL database
+            initialize-schema: always
+
+app:
+  rag:
+    top-k: 4                     # how many chunks to retrieve per question
+    similarity-threshold: 0.35   # chunks scoring below this are ignored (tune using the DEBUG logs)
+  memory:
+    max-messages: 20             # how many past messages are sent to the model as context
 
 server:
   port: 8080
